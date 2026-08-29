@@ -21,6 +21,24 @@ In this lab, your team loads the incident tracker with tens of thousands of synt
 - Week 8 complete: application has data in the database
 - k6 installed from Week 5
 
+### Pulling This Week's Starter Content Into Your Team Repo
+
+This repo (`inet4031-week09`) is instructor-provided starter/reference content for Week 9, not something you clone standalone. Pull only what you need into your team's single repo. The System Admin leads this step.
+
+```bash
+git clone https://github.com/INET4031-Labs/inet4031-week09.git temp-week09
+rm -rf temp-week09/.git
+mkdir -p week-9
+mv temp-week09/smoke-test.js temp-week09/ramped-test.js temp-week09/runbook.md week-9/
+cp -r temp-week09/docs/. docs/
+cp temp-week09/scripts/check-week9.sh scripts/
+rm -rf temp-week09
+```
+
+> **Why remove `temp-week09/.git` before copying anything in?** If you skip that step, you'd end up with a second, independent Git repository nested inside your team's repository. Git would track your team repo but ignore everything inside `temp-week09`, so none of the starter files would actually show up when you check `git status`.
+
+`week-9/smoke-test.js`, `week-9/ramped-test.js`, and `week-9/runbook.md` land in `week-9/` and are updated in place as you work through the parts below (`smoke-test.js` gains thresholds, `runbook.md` gets filled in with your measured values) -- they are starting points, not finished answers. You edit your existing `manifests/flask-deployment.yaml` and `.github/workflows/ci.yml` yourself; neither is provided fresh. `docs/` merges into your repo's root-level `docs/`.
+
 ---
 
 ### Part 0: Pre-Check -- Verify Week 5 Metric Is Available
@@ -174,6 +192,8 @@ curl -s 'http://localhost:9090/api/v1/query?query=rate(container_cpu_cfs_throttl
 
 Record the throttle rate value. A value above 0 confirms throttling.
 
+**Take a screenshot of the Prometheus query showing a non-zero throttle rate before the fix. Add it to your team's Google Doc.**
+
 **Step 13.** Diagnose the database bottleneck.
 
 ```bash
@@ -196,6 +216,10 @@ docker compose -f week-2/docker-compose.yml exec db \
 
 Look for `Seq Scan` in the output.
 
+**Take a screenshot of the `EXPLAIN ANALYZE` output showing `Seq Scan` (before the index). Add it to your team's Google Doc.**
+
+**Discussion (add to Google Doc):** You used `pg_stat_statements` to find slow queries. This extension has overhead because it records every query. Under what circumstances would you disable it in production?
+
 ---
 
 ### Part 4: Fix Both Issues and Measure Improvement
@@ -210,11 +234,17 @@ docker compose -f week-2/docker-compose.yml exec db \
 
 Run `EXPLAIN (ANALYZE, BUFFERS)` again. Confirm `Index Scan` replaces `Seq Scan`.
 
+**Take a screenshot of the `EXPLAIN ANALYZE` output showing `Index Scan` (after the index). Add it to your team's Google Doc.**
+
+**Discussion (add to Google Doc):** After adding the index, reads became index scans instead of sequential scans. Indexes consume disk space and slow down write operations. How would you decide whether the read improvement justifies the write overhead?
+
 **Step 15.** Fix the infrastructure issue. Update the Flask Deployment CPU limit from `100m` to `500m` in `manifests/flask-deployment.yaml`.
 
 ```bash
 kubectl apply -f manifests/flask-deployment.yaml
 ```
+
+**Discussion (add to Google Doc):** The CPU limit was set to 100m in the throttled manifest. In a real team, how would you prevent an under-resourced Deployment from being merged to main? What process or automated check would catch it?
 
 **Step 16.** Re-run the ramped test.
 
@@ -224,6 +254,8 @@ k6 run week-9/ramped-test.js
 
 Record: RPS, P50, P95, error rate. Compare to the Week 9 baseline.
 
+**Take a screenshot of the k6 output after fixes showing thresholds passing. Add it to your team's Google Doc.**
+
 **Step 17.** Query CPU throttling again.
 
 ```bash
@@ -232,6 +264,8 @@ curl -s 'http://localhost:9090/api/v1/query?query=rate(container_cpu_cfs_throttl
 ```
 
 The throttle rate should be near zero.
+
+**Discussion (add to Google Doc):** You found two performance problems: one at the database layer and one at the infrastructure layer. Which caused more impact to P95 response time? How do you know?
 
 ---
 
@@ -259,6 +293,8 @@ The throttle rate should be near zero.
 ```
 
 The `p(95)<500` threshold in `smoke-test.js` causes this job to fail if P95 exceeds 500ms.
+
+**Discussion (add to Google Doc):** Name a scenario where this threshold would produce a false positive (fails CI even though the application is actually fine). How would a team tune the threshold to reduce false positives?
 
 **Step 19.** Commit all changes.
 
@@ -374,6 +410,8 @@ Expected: all thresholds passing in k6 output.
 ./scripts/check-week9.sh
 ```
 
+**Take a screenshot of `./scripts/check-week9.sh` passing. Add it to your team's Google Doc.**
+
 ---
 
 ### Deliverables
@@ -384,26 +422,6 @@ Expected: all thresholds passing in k6 output.
 - `.github/workflows/ci.yml` updated with k6 threshold gate
 - Google Doc updated with baseline vs. post-fix comparison numbers
 - `./scripts/check-week9.sh` runs clean
-
-**Screenshot requirements:**
-
-- **Screenshot 1:** Prometheus query showing non-zero throttle rate before fix
-- **Screenshot 2:** `EXPLAIN ANALYZE` output showing Seq Scan (before index)
-- **Screenshot 3:** `EXPLAIN ANALYZE` output showing Index Scan (after index)
-- **Screenshot 4:** k6 output after fixes showing thresholds passing
-- **Screenshot 5:** `./scripts/check-week9.sh` passing
-
----
-
-### Reflection Questions (Answer in Google Doc)
-
-1. You found two performance problems: one at the database layer and one at the infrastructure layer. Which caused more impact to P95 response time? How do you know?
-2. The k6 threshold gate fails CI if P95 exceeds 500ms. Name a scenario where this threshold would produce a false positive (fails CI even though the application is actually fine). How would a team tune the threshold to reduce false positives?
-3. You used `pg_stat_statements` to find slow queries. This extension has overhead because it records every query. Under what circumstances would you disable it in production?
-4. After adding the index, reads became index scans instead of sequential scans. Indexes consume disk space and slow down write operations. How would you decide whether the read improvement justifies the write overhead?
-5. (Extend) The CPU limit was set to 100m in the throttled manifest. In a real team, how would you prevent an under-resourced Deployment from being merged to main? What process or automated check would catch it?
-
----
 
 ---
 
