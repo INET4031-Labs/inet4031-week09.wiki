@@ -37,7 +37,9 @@ rm -rf temp-week09
 
 > **Why remove `temp-week09/.git` before copying anything in?** If you skip that step, you'd end up with a second, independent Git repository nested inside your team's repository. Git would track your team repo but ignore everything inside `temp-week09`, so none of the starter files would actually show up when you check `git status`.
 
-`week-9/smoke-test.js`, `week-9/ramped-test.js`, and `week-9/runbook.md` land in `week-9/` and are updated in place as you work through the parts below (`smoke-test.js` gains thresholds, `runbook.md` gets filled in with your measured values) -- they are starting points, not finished answers. You edit your existing `manifests/flask-deployment.yaml` and `.github/workflows/ci.yml` yourself; neither is provided fresh. `docs/` merges into your repo's root-level `docs/`.
+`week-9/smoke-test.js`, `week-9/ramped-test.js`, and `week-9/runbook.md` land in `week-9/` and are updated in place as you work through the parts below (`smoke-test.js` gains thresholds, `runbook.md` gets filled in with your measured values) -- they are starting points, not finished answers. You edit your existing `infrastructure/flask.tf` and `.github/workflows/ci.yml` yourself; neither is provided fresh. `docs/` merges into your repo's root-level `docs/`.
+
+> **Why `infrastructure/flask.tf`, not `manifests/flask-deployment.yaml`?** Since Week 4, the Flask `Deployment` has been owned by OpenTofu through `infrastructure/flask.tf` -- that file is the source of truth, and OpenTofu's local state tracks what the live cluster should look like. If you fix the CPU limit by editing `manifests/flask-deployment.yaml` and running `kubectl apply -f manifests/flask-deployment.yaml`, the fix will appear to work immediately and then vanish the next time anyone runs `tofu apply` (including as part of an Ansible rebuild), because OpenTofu reverts the Deployment back to whatever `infrastructure/flask.tf` says. Edit `infrastructure/flask.tf` instead, and use `tofu plan`/`tofu apply`.
 
 ---
 
@@ -238,11 +240,16 @@ Run `EXPLAIN (ANALYZE, BUFFERS)` again. Confirm `Index Scan` replaces `Seq Scan`
 
 **Discussion (add to Google Doc):** After adding the index, reads became index scans instead of sequential scans. Indexes consume disk space and slow down write operations. How would you decide whether the read improvement justifies the write overhead?
 
-**Step 15.** Fix the infrastructure issue. Update the Flask Deployment CPU limit from `100m` to `500m` in `manifests/flask-deployment.yaml`.
+**Step 15.** Fix the infrastructure issue. The throttled Deployment you applied in Step 9 with `kubectl apply` drifted the live cluster away from `infrastructure/flask.tf`. Open `infrastructure/flask.tf` and confirm the `kubernetes_deployment.flask` resource's `resources.limits.cpu` value is `"500m"` (this should already be `500m` from Week 4/Week 7 -- if it was changed at some point, set it back to `500m` now). Then apply through OpenTofu, which corrects the drift and restores the 500m limit on the live Deployment:
 
 ```bash
-kubectl apply -f manifests/flask-deployment.yaml
+cd infrastructure
+tofu plan
+tofu apply
+cd ..
 ```
+
+`tofu plan` should show a change to `resources.limits.cpu` (from whatever the throttled manifest set it to, back to `500m`). Do **not** fix this by editing `manifests/flask-deployment.yaml` and running `kubectl apply` -- see the note in the pull-instructions section above.
 
 **Discussion (add to Google Doc):** The CPU limit was set to 100m in the throttled manifest. In a real team, how would you prevent an under-resourced Deployment from being merged to main? What process or automated check would catch it?
 
@@ -271,7 +278,7 @@ The throttle rate should be near zero.
 
 ### Part 5: Add k6 Threshold Gate to CI
 
-**Step 18.** Update `.github/workflows/ci.yml` with a k6 threshold check job.
+**Step 18.** Update `.github/workflows/ci.yml` with a k6 threshold check job. `smoke-test.js` targets `http://localhost:8080/incidents`, so this job needs to stand up the Week 2 Docker Compose stack on the runner itself before k6 can reach anything -- a GitHub-hosted runner (`ubuntu-latest`) has nothing listening on `localhost:8080` by default.
 
 ```yaml
   load-test-gate:
@@ -282,6 +289,12 @@ The throttle rate should be near zero.
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Write .env for the app stack
+        run: cp week-2/.env.example week-2/.env
+
+      - name: Bring up the application stack
+        run: docker compose -f week-2/docker-compose.yml up -d --build --wait
+
       - name: Install k6
         run: |
           curl https://github.com/grafana/k6/releases/download/v0.47.0/k6-v0.47.0-linux-amd64.tar.gz -Lo /tmp/k6.tar.gz
@@ -290,7 +303,13 @@ The throttle rate should be near zero.
 
       - name: Run k6 smoke test threshold gate
         run: k6 run week-9/smoke-test.js
+
+      - name: Tear down the application stack
+        if: always()
+        run: docker compose -f week-2/docker-compose.yml down -v
 ```
+
+`actions/checkout@v4` already pulls `week-2/docker-compose.yml` and `week-2/app/` since they were committed to the repo in Week 2 -- no separate clone is needed. `up -d --build --wait` blocks until every service's healthcheck reports healthy (or fails the step if one never does), so the k6 step never races a still-starting stack. The `.env` file is never committed, so the runner writes its own from `.env.example` before bringing the stack up. The teardown step runs with `if: always()` so the containers and their volume are removed even if the k6 step fails the threshold gate.
 
 The `p(95)<500` threshold in `smoke-test.js` causes this job to fail if P95 exceeds 500ms.
 
@@ -299,7 +318,7 @@ The `p(95)<500` threshold in `smoke-test.js` causes this job to fail if P95 exce
 **Step 19.** Commit all changes.
 
 ```bash
-git add week-9/ manifests/ .github/
+git add week-9/ infrastructure/flask.tf .github/
 git commit -m "feat: load tests, fix CPU throttling and missing index, add k6 CI gate"
 git push origin main
 ```
@@ -320,8 +339,8 @@ Create `week-9/runbook.md` using the same structure as the Week 8 runbook.
 **Fix:**
 1. Confirm throttling: rate(container_cpu_cfs_throttled_seconds_total{container="flask"}[5m]) > 0
 2. Identify the limit: kubectl get deployment flask -o yaml | grep -A5 resources
-3. Update cpu limit from 100m to 500m in manifests/flask-deployment.yaml
-4. Apply: kubectl apply -f manifests/flask-deployment.yaml
+3. Confirm/set cpu limit to 500m in infrastructure/flask.tf (kubernetes_deployment.flask resource)
+4. Apply: cd infrastructure && tofu plan && tofu apply
 5. Re-run load test and confirm throttle rate drops to near zero
 
 **Measured Before/After vs. Stated Target:**
@@ -404,6 +423,16 @@ k6 run week-9/smoke-test.js
 
 Expected: all thresholds passing in k6 output.
 
+#### Validation Check: OpenTofu State Matches the Cluster (No Drift)
+
+```bash
+cd infrastructure
+tofu plan
+cd ..
+```
+
+Expected output: `No changes. Your infrastructure matches the configuration.` If `tofu plan` shows a pending change to the Flask Deployment's CPU limit, `infrastructure/flask.tf` and the live cluster have drifted apart. Fix `infrastructure/flask.tf` and re-run `tofu apply` before continuing.
+
 #### Validation Check: Check Script Passes
 
 ```bash
@@ -418,8 +447,9 @@ Expected: all thresholds passing in k6 output.
 
 - `week-9/smoke-test.js` and `week-9/ramped-test.js` committed
 - `week-9/runbook.md` committed using the two-incident format
-- `manifests/flask-deployment.yaml` updated with corrected CPU limit
-- `.github/workflows/ci.yml` updated with k6 threshold gate
+- `infrastructure/flask.tf` confirmed/updated with the corrected CPU limit (500m)
+- `.github/workflows/ci.yml` updated with a `load-test-gate` job that stands up the Week 2 stack before running k6
+- `tofu plan` shows no drift (`No changes`)
 - Google Doc updated with baseline vs. post-fix comparison numbers
 - `./scripts/check-week9.sh` runs clean
 
