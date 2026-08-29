@@ -145,11 +145,59 @@ Record: RPS, P50, P95, error rate. Add to Google Doc under "Week 9 Baseline."
 
 ### Part 3: Ramped Load Test and USE Method Diagnosis
 
-**Step 9.** Apply the intentionally throttled CPU limit Deployment provided by the professor (CPU limit set to `100m`).
+**Step 9.** Apply an intentionally throttled CPU limit to the Flask Deployment directly with `kubectl` -- bypassing OpenTofu on purpose, to simulate an emergency out-of-band fix a teammate might make under pressure. This creates drift between the live cluster and `infrastructure/flask.tf` that Step 15 will diagnose and correct.
 
 ```bash
-kubectl apply -f /path/to/flask-throttled-deployment.yaml
+cat <<'EOF' | kubectl apply -f -
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flask
+  namespace: default
+  labels:
+    app: flask
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: flask
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app: flask
+    spec:
+      serviceAccountName: flask-app
+      containers:
+        - name: flask
+          image: ghcr.io/<your-org>/flask-app:latest
+          envFrom:
+            - secretRef:
+                name: flask-credentials
+          ports:
+            - containerPort: 5000
+          resources:
+            limits:
+              cpu: 100m
+              memory: 256Mi
+            requests:
+              cpu: 100m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1000
+            capabilities:
+              drop: ["ALL"]
+EOF
 ```
+
+Replace `<your-org>` with your team's GitHub organization or username, matching your `infrastructure/flask.tf`. This manifest matches your current Deployment exactly except `resources.limits.cpu`, lowered from `500m` to `100m` -- the only change that actually matters for this incident. Applying it directly with `kubectl` instead of through OpenTofu is what creates the drift Step 15 walks you through fixing.
 
 **Step 10.** Create `week-9/ramped-test.js`.
 
