@@ -89,15 +89,10 @@ git log --oneline -5
 
 ### Part 1: Load the Database
 
-**Step 5.** Run the shared seeder script provided by the professor.
+**Step 5.** Run the seeder script bundled into the Week 2 application image. It reads the same `DATABASE_URL` the Flask app already uses, so it runs inside the `flask` container rather than against a host-mapped port.
 
 ```bash
-python3 /path/to/seeder.py \
-  --host localhost \
-  --port 5432 \
-  --database statustracker \
-  --user appuser \
-  --rows 50000
+docker compose -f week-2/docker-compose.yml exec flask python3 seed.py --rows 50000
 ```
 
 **Step 6.** Verify the row count.
