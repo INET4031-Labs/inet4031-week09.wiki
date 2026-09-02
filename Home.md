@@ -1,18 +1,18 @@
 ﻿## Week 9: End-to-End Performance Investigation
 
-**Sprint 5 Kickoff | Synchronous**
+**Sprint 5 Kickoff**
 
-> **Pre-check required.** Week 9's CPU throttling diagnosis depends on Prometheus scraping `container_cpu_cfs_throttled_seconds_total`, configured in Week 5. Run the pre-check in Part 0 before proceeding. If the metric is unavailable, follow the inline fix before continuing.
+> **Pre-check required.** Week 9's CPU throttling diagnosis depends on Prometheus scraping `container_cpu_cfs_throttled_periods_total`, configured in Week 5. Run the pre-check in Part 0 before proceeding. If the metric is unavailable, follow the inline fix before continuing.
 
 ### Overview
 
-In this lab, your team loads the incident tracker with tens of thousands of synthetic records, then investigates two performance problems: a database-layer bottleneck exposed by query patterns at scale and an infrastructure-layer bottleneck caused by an intentionally low CPU limit. You will use k6 for load testing, Prometheus and Grafana for USE method diagnosis, `pg_stat_statements` and `EXPLAIN (ANALYZE, BUFFERS)` for database-layer diagnosis, and `rate(container_cpu_cfs_throttled_seconds_total[5m])` for infrastructure-layer diagnosis. The lab closes with a k6 threshold gate added to GitHub Actions. After completing this lab, you will have a performance runbook documenting both issues with measured before/after improvements and a regression gate in CI.
+In this lab, your team loads the incident tracker with tens of thousands of synthetic records, then investigates two performance problems: a database-layer bottleneck exposed by query patterns at scale and an infrastructure-layer bottleneck caused by an intentionally low CPU limit. You will use k6 for load testing, Prometheus and Grafana for USE method diagnosis, `pg_stat_statements` and `EXPLAIN (ANALYZE, BUFFERS)` for database-layer diagnosis, and `rate(container_cpu_cfs_throttled_periods_total[5m])` for infrastructure-layer diagnosis. The lab closes with a k6 threshold gate added to GitHub Actions. After completing this lab, you will have a performance runbook documenting both issues with measured before/after improvements and a regression gate in CI.
 
 ### Learning Objectives
 
 - Use the USE method to identify which resource saturates first under load
 - Diagnose a missing database index using `pg_stat_statements` and `EXPLAIN (ANALYZE, BUFFERS)`
-- Diagnose CPU throttling using `rate(container_cpu_cfs_throttled_seconds_total[5m])`
+- Diagnose CPU throttling using `rate(container_cpu_cfs_throttled_periods_total[5m])`
 - Add a k6 threshold gate to GitHub Actions as a permanent regression check
 
 ### Prerequisites
@@ -37,9 +37,9 @@ rm -rf temp-week09
 
 > **Why remove `temp-week09/.git` before copying anything in?** If you skip that step, you'd end up with a second, independent Git repository nested inside your team's repository. Git would track your team repo but ignore everything inside `temp-week09`, so none of the starter files would actually show up when you check `git status`.
 
-`week-9/smoke-test.js`, `week-9/ramped-test.js`, and `week-9/runbook.md` land in `week-9/` and are updated in place as you work through the parts below (`smoke-test.js` gains thresholds, `runbook.md` gets filled in with your measured values) -- they are starting points, not finished answers. You edit your existing `infrastructure/flask.tf` and `.github/workflows/ci.yml` yourself; neither is provided fresh. `docs/` merges into your repo's root-level `docs/`.
+`week-9/smoke-test.js`, `week-9/ramped-test.js`, and `week-9/runbook.md` land in `week-9/` and are updated in place as you work through the parts below (`smoke-test.js` gains thresholds, `runbook.md` gets filled in with your measured values). They are starting points, not finished answers. You edit your existing `infrastructure/flask.tf` and `.github/workflows/ci.yml` yourself; neither is provided fresh. `docs/` merges into your repo's root-level `docs/`.
 
-> **Why `infrastructure/flask.tf`, not `manifests/flask-deployment.yaml`?** Since Week 4, the Flask `Deployment` has been owned by OpenTofu through `infrastructure/flask.tf` -- that file is the source of truth, and OpenTofu's local state tracks what the live cluster should look like. If you fix the CPU limit by editing `manifests/flask-deployment.yaml` and running `kubectl apply -f manifests/flask-deployment.yaml`, the fix will appear to work immediately and then vanish the next time anyone runs `tofu apply` (including as part of an Ansible rebuild), because OpenTofu reverts the Deployment back to whatever `infrastructure/flask.tf` says. Edit `infrastructure/flask.tf` instead, and use `tofu plan`/`tofu apply`.
+> **Why `infrastructure/flask.tf`, not `manifests/flask-deployment.yaml`?** Since Week 4, the Flask `Deployment` has been owned by OpenTofu through `infrastructure/flask.tf`. That file is the source of truth, and OpenTofu's local state tracks what the live cluster should look like. If you fix the CPU limit by editing `manifests/flask-deployment.yaml` and running `kubectl apply -f manifests/flask-deployment.yaml`, the fix will appear to work immediately and then vanish the next time anyone runs `tofu apply` (including as part of an Ansible rebuild), because OpenTofu reverts the Deployment back to whatever `infrastructure/flask.tf` says. Edit `infrastructure/flask.tf` instead, and use `tofu plan`/`tofu apply`.
 
 ---
 
@@ -54,7 +54,7 @@ kubectl port-forward -n monitoring svc/kube-prometheus-stack-prometheus 9090:909
 **Step 0b.** Query for the CPU throttling metric.
 
 ```bash
-curl -s 'http://localhost:9090/api/v1/query?query=container_cpu_cfs_throttled_seconds_total' \
+curl -s 'http://localhost:9090/api/v1/query?query=container_cpu_cfs_throttled_periods_total' \
   | python3 -c "import json,sys; d=json.load(sys.stdin); r=d['data']['result']; print(f'PASS -- {len(r)} series') if r else print('FAIL -- no data')"
 ```
 
@@ -72,7 +72,12 @@ If `FAIL`: Prometheus is not scraping kubelet. Fix before continuing:
 
 **Step 1.** Open the sprint board. Move all Sprint 4 items to Done.
 
-**Step 2.** Sprint retrospective in Google Doc under "Sprint 4 Close."
+**Step 2.** Each team member answers these three questions. The Scrum Master facilitates. Record answers in your Google Doc under "Sprint 4 Close."
+
+- What did you contribute to Sprint 4?
+- What is the most important thing the team shipped?
+- What would you do differently if Sprint 4 started again?
+
 
 **Step 3.** Environment checkpoint.
 
@@ -139,13 +144,13 @@ export default function () {
 k6 run week-9/smoke-test.js
 ```
 
-Record: RPS, P50, P95, error rate. Add to Google Doc under "Week 9 Baseline."
+Take a screenshot of your results and add it to your Google Doc under "Week 9 Baseline."
 
 ---
 
 ### Part 3: Ramped Load Test and USE Method Diagnosis
 
-**Step 9.** Apply an intentionally throttled CPU limit to the Flask Deployment directly with `kubectl` -- bypassing OpenTofu on purpose, to simulate an emergency out-of-band fix a teammate might make under pressure. This creates drift between the live cluster and `infrastructure/flask.tf` that Step 15 will diagnose and correct.
+**Step 9.** Apply an intentionally throttled CPU limit to the Flask Deployment directly with `kubectl, bypassing OpenTofu on purpose, to simulate an emergency out-of-band fix a teammate might make under pressure. This creates drift between the live cluster and `infrastructure/flask.tf` that Step 15 will diagnose and correct.
 
 ```bash
 cat <<'EOF' | kubectl apply -f -
@@ -174,7 +179,7 @@ spec:
       serviceAccountName: flask-app
       containers:
         - name: flask
-          image: ghcr.io/<your-org>/flask-app:latest
+          image: week-2-flask:latest
           envFrom:
             - secretRef:
                 name: flask-credentials
@@ -197,7 +202,7 @@ spec:
 EOF
 ```
 
-Replace `<your-org>` with your team's GitHub organization or username, matching your `infrastructure/flask.tf`. This manifest matches your current Deployment exactly except `resources.limits.cpu`, lowered from `500m` to `100m` -- the only change that actually matters for this incident. Applying it directly with `kubectl` instead of through OpenTofu is what creates the drift Step 15 walks you through fixing.
+This manifest matches your current Deployment exactly except `resources.limits.cpu`, lowered from `500m` to `100m`, the only change that actually matters for this incident. Applying it directly with `kubectl` instead of through OpenTofu is what creates the drift Step 15 walks you through fixing.
 
 **Step 10.** Create `week-9/ramped-test.js`.
 
@@ -214,7 +219,7 @@ export const options = {
 };
 
 export default function () {
-  http.get('http://localhost:8080/incidents');
+  http.get('http://localhost:8081/incidents');
   sleep(0.5);
 }
 ```
@@ -231,13 +236,37 @@ Watch the Flask USE Dashboard while the test runs.
 **Step 12.** Query CPU throttling in Prometheus.
 
 ```bash
-curl -s 'http://localhost:9090/api/v1/query?query=rate(container_cpu_cfs_throttled_seconds_total%7Bcontainer%3D"flask"%7D%5B5m%5D)' \
+curl -s 'http://localhost:9090/api/v1/query?query=rate(container_cpu_cfs_throttled_periods_total%7Bcontainer%3D"flask"%7D%5B5m%5D)' \
   | python3 -m json.tool
 ```
 
-Record the throttle rate value. A value above 0 confirms throttling.
+Record the throttle rate value under your k3d app node and flask pod. A value above 0 confirms throttling.
 
 **Take a screenshot of the Prometheus query showing a non-zero throttle rate before the fix. Add it to your team's Google Doc.**
+
+**Step 12a.** Enable `pg_stat_statements` (one-time setup).
+`pg_stat_statements` must be loaded when Postgres starts. Running `CREATE EXTENSION` alone is not enough and will fail at query time with `pg_stat_statements must be loaded via shared_preload_libraries`. Add the following to the `db` service in your `week-2/docker-compose.yml`:
+```yaml
+services:
+  db:
+    image: postgres:15-alpine
+    command: postgres -c shared_preload_libraries=pg_stat_statements
+...
+```
+
+Recreate the `db` container to pick up the new startup flag. Your seeded data survives, since it lives in the `db-data` named volume, not in the container itself:
+```bash
+docker compose -f week-2/docker-compose.yml up -d db
+```
+
+Then confirm it loaded:
+```bash
+docker compose -f week-2/docker-compose.yml exec db \ psql -U appuser -d statustracker -c "SHOW shared_preload_libraries;"
+```
+
+Expected: `pg_stat_statements`.
+> **Why isn't this already in `week-2/docker-compose.yml`?** `pg_stat_statements` records every query the server runs, which has a real, permanent overhead you don't want paying from Week 2 onward. It's specific to this week's diagnosis, so it's turned on now, not by default.
+
 
 **Step 13.** Diagnose the database bottleneck.
 
@@ -292,7 +321,7 @@ tofu apply
 cd ..
 ```
 
-`tofu plan` should show a change to `resources.limits.cpu` (from whatever the throttled manifest set it to, back to `500m`). Do **not** fix this by editing `manifests/flask-deployment.yaml` and running `kubectl apply` -- see the note in the pull-instructions section above.
+`tofu plan` should show a change to `resources.limits.cpu` (from whatever the throttled manifest set it to, back to `500m`). Do **not** fix this by editing `manifests/flask-deployment.yaml` and running `kubectl apply`.
 
 **Discussion (add to Google Doc):** The CPU limit was set to 100m in the throttled manifest. In a real team, how would you prevent an under-resourced Deployment from being merged to main? What process or automated check would catch it?
 
@@ -309,7 +338,7 @@ Record: RPS, P50, P95, error rate. Compare to the Week 9 baseline.
 **Step 17.** Query CPU throttling again.
 
 ```bash
-curl -s 'http://localhost:9090/api/v1/query?query=rate(container_cpu_cfs_throttled_seconds_total%7Bcontainer%3D"flask"%7D%5B5m%5D)' \
+curl -s 'http://localhost:9090/api/v1/query?query=rate(container_cpu_cfs_throttled_periods_total%7Bcontainer%3D"flask"%7D%5B5m%5D)' \
   | python3 -m json.tool
 ```
 
@@ -380,7 +409,7 @@ Create `week-9/runbook.md` using the same structure as the Week 8 runbook.
 **Root Cause:** Flask Deployment CPU limit set to 100m. At 50 VUs, the container requests more CPU than the limit allows.
 
 **Fix:**
-1. Confirm throttling: rate(container_cpu_cfs_throttled_seconds_total{container="flask"}[5m]) > 0
+1. Confirm throttling: rate(container_cpu_cfs_throttled_periods_total{container="flask"}[5m]) > 0
 2. Identify the limit: kubectl get deployment flask -o yaml | grep -A5 resources
 3. Confirm/set cpu limit to 500m in infrastructure/flask.tf (kubernetes_deployment.flask resource)
 4. Apply: cd infrastructure && tofu plan && tofu apply
@@ -430,6 +459,8 @@ Record in Google Doc under "Week 9 Storage Check."
 
 ### Validation Checks
 
+**QAs:** While you're running through the validation checks, ensure that you are checking them off in the `qa-report-5.md` file in the docs/ directory of your repository and taking screenshots when necessary to put in your team's Google Docs.
+
 #### Validation Check: Seeded Row Count
 
 ```bash
@@ -442,7 +473,7 @@ Expected: approximately 50,000 rows.
 #### Validation Check: CPU Throttle Rate Near Zero After Fix
 
 ```bash
-curl -s 'http://localhost:9090/api/v1/query?query=rate(container_cpu_cfs_throttled_seconds_total{container="flask"}[5m])' \
+curl -sg 'http://localhost:9090/api/v1/query?query=rate(container_cpu_cfs_throttled_periods_total{container="flask"}[5m])/rate(container_cpu_cfs_periods_total{container="flask"}[5m])' \
   | python3 -c "import json,sys; d=json.load(sys.stdin); v=float(d['data']['result'][0]['value'][1]) if d['data']['result'] else 0; print('PASS' if v < 0.01 else f'FAIL -- throttle rate {v}')"
 ```
 
@@ -479,6 +510,7 @@ Expected output: `No changes. Your infrastructure matches the configuration.` If
 #### Validation Check: Check Script Passes
 
 ```bash
+chmod +x ./scripts/check-week9.sh
 ./scripts/check-week9.sh
 ```
 
