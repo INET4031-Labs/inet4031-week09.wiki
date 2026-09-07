@@ -530,3 +530,20 @@ chmod +x ./scripts/check-week9.sh
 
 ---
 
+### Sprint Backlog: Choosing Your Challenge Track
+
+Starting Week 10, your team moves onto one of six independent challenge tracks. There is no shared script telling you what the next set of tickets should be, that's on your team now.
+
+Before next week's challenge track kickoff:
+
+**Scrum Master:**
+- Confirms your team's track selection and records it in the Google Doc with a one-paragraph justification
+- Opens tickets sized to your track's own scope, one per major milestone, the same way tickets have been scoped for you every week up to now
+
+**QA:**
+- Copies the qa-report skeleton format used in Weeks 1-9 into a new file for your track and fills in checklist items that match your track's actual deliverables
+- Does the same for the sprint retrospective skeleton, adjusted to your track's remaining sprints
+
+There is no single right way to break this down. Use the same judgment you've been watching this wiki apply all semester.
+
+---
