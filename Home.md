@@ -72,7 +72,7 @@ If `FAIL`: Prometheus is not scraping kubelet. Fix before continuing:
 
 **Step 1.** Open the sprint board. Move all Sprint 4 items to Done.
 
-**Step 2.** Each team member answers these three questions. The Scrum Master facilitates. Record answers in your Google Doc under "Sprint 4 Close."
+**Step 2.** As a team, fill out the What Went Well, What Could Be Better, and What We'll Do Differently Next Sprint sections of `docs/sprint-4-retrospective.md`. The Scrum Master facilitates and records the Team Contributions table. Copy your answers into the Google Doc under "Sprint 4 Close."
 
 - What did you contribute to Sprint 4?
 - What is the most important thing the team shipped?
