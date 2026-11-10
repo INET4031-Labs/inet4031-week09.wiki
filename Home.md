@@ -95,6 +95,15 @@ kubectl create namespace backup
 kubectl create secret generic minio-credentials -n backup --from-env-file=week-8/.env.backup
 ```
 
+> **Every teammate who runs restic needs their own copy of `.env.backup`.** The file is git-ignored, so it exists only in the clone of whoever ran Step 2. When teammates pull the repo, they get `restic-env.sh` but not `.env.backup`, and every restic command fails. Do **not** run Step 2 again to make a new one: the passwords must match the ones already stored in your cluster and used by your restic repository. Instead, once this step is done, any teammate can rebuild an identical copy from the cluster Secret, from their repo root:
+>
+> ```bash
+> kubectl get secret minio-credentials -n backup -o go-template='{{range $k,$v := .data}}{{$k}}={{$v | base64decode}}{{"\n"}}{{end}}' > week-8/.env.backup
+> chmod 600 week-8/.env.backup
+> ```
+>
+> Check it with `cat week-8/.env.backup`: you should see `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`, and `RESTIC_PASSWORD`. Each teammate also needs their own MinIO port-forward from Step 5 running in their own session.
+
 **Step 4.** Create `week-8/minio.yaml`. It defines a PersistentVolumeClaim for MinIO's data, a Deployment that runs MinIO with a memory limit, and a Service other tools connect to.
 
 ```yaml
@@ -336,7 +345,7 @@ jobs:
 
 ### Part 4: Recovery Drill
 
-This drill runs against the application in your k3d cluster. Confirm it is healthy and that your MinIO port-forward from Step 5 is still running:
+This drill runs against the application in your k3d cluster. Your whole team shares that cluster, so agree on **one** person to run the drill, and let everyone know before you start: Steps 18 to 22 take the application down for the whole team until the restore is finished. Confirm it is healthy and that your MinIO port-forward from Step 5 is still running:
 
 ```bash
 kubectl get pods
@@ -508,6 +517,16 @@ After you correct the image, run `kubectl apply -f week-8/minio.yaml` again and 
 **The `flask` pods are in `ErrImagePull` or `ImagePullBackOff` after the restore.**
 The Flask image only exists on your VM's Docker, not inside your cluster. Run `k3d image import week-2-flask:latest -c team-<your team number>`, then `kubectl delete pod -l app=flask` so the pods restart with the image available. Step 22 includes this import.
 
+**`.env.backup: No such file or directory`, or `restic` says `Please specify repository location`.**
+Your clone of the repo has no `week-8/.env.backup`. It is git-ignored, so it only exists in the clone of the teammate who ran Step 2, and `restic-env.sh` cannot load your passwords without it. Rebuild it from your cluster, from your repo root:
+
+```bash
+kubectl get secret minio-credentials -n backup -o go-template='{{range $k,$v := .data}}{{$k}}={{$v | base64decode}}{{"\n"}}{{end}}' > week-8/.env.backup
+chmod 600 week-8/.env.backup
+```
+
+Then run `source week-8/restic-env.sh` and `echo $RESTIC_REPOSITORY` again. If the error mentions `./.env.backup`, the `source` line in your `restic-env.sh` was changed to a relative path, which only works from inside `week-8/`. Change it back to the line in Step 8: `source "$(dirname "${BASH_SOURCE[0]}")/.env.backup"`.
+
 **`restic` says `connection refused`.**
 Read the address in the error message. It shows the port restic tried.
 
@@ -528,6 +547,8 @@ This is a Docker networking conflict on the shared VM. Run `k3d cluster stop <yo
 ### Validation Checks
 
 **QAs:** While you're running through the validation checks, ensure that you are checking them off in the `qa-report-4.md` file in the docs/ directory of your repository and taking screenshots when necessary to put in your team's Google Docs.
+
+> **If you did not run Part 1 yourself,** you need two things in your own session before the restic checks will work: your own copy of `week-8/.env.backup` (rebuild it from the cluster, as shown after Step 3) and your own MinIO port-forward (Step 5). The validation checks only read information, so do not run recovery drill commands such as `kubectl scale deployment flask --replicas=0` here. Your team shares one cluster, and those commands take the application down for everyone.
 
 #### Validation Check: MinIO Is Running
 
