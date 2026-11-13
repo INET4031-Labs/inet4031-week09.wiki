@@ -556,7 +556,7 @@ Starting Week 10, your team moves onto one of five independent challenge tracks.
 Before next week's challenge track kickoff:
 
 **Scrum Master:**
-- Confirms your team's track selection and records it in the Google Doc with a one-paragraph justification
+- Confirms your team's track selection and record it in the Google Sheet for Team Signups
 - Opens tickets sized to your track's own scope, one per major milestone, the same way tickets have been scoped for you every week up to now
 
 **QA:**
